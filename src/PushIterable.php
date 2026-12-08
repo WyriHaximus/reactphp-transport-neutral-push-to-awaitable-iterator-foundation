@@ -28,7 +28,10 @@ final class PushIterable implements IteratorAggregate
     /** @var Closure(): void|null */
     private Closure|null $onDispose;
 
-    /** @var Deferred<bool>|null */
+    /** @var Closure(Throwable): void|null */
+    private Closure|null $onDisposeError = null;
+
+    /** @var Deferred<null>|null */
     private Deferred|null $waiter = null;
 
     private bool $iteratorCreated = false;
@@ -38,7 +41,7 @@ final class PushIterable implements IteratorAggregate
 
     private Throwable|null $failure = null;
 
-    /** @param callable(): void $onDispose */
+    /** @param callable(): void $onDispose Runs synchronously once, when the iterable ends or is disposed. Exceptions it throws are swallowed. */
     public function __construct(callable $onDispose)
     {
         $this->queue     = new SplQueue();
@@ -50,6 +53,23 @@ final class PushIterable implements IteratorAggregate
     {
         return new self(static function (): void {
         });
+    }
+
+    /**
+     * Like the constructor, but exceptions thrown by `$onDispose` are passed to `$onDisposeError` instead of being
+     * swallowed. Exceptions thrown by `$onDisposeError` propagate to the caller of the terminating method.
+     *
+     * @param callable(): void          $onDispose
+     * @param callable(Throwable): void $onDisposeError
+     *
+     * @return self<mixed>
+     */
+    public static function withCleanupErrorHandler(callable $onDispose, callable $onDisposeError): self
+    {
+        $items                 = new self($onDispose);
+        $items->onDisposeError = Closure::fromCallable($onDisposeError);
+
+        return $items;
     }
 
     public function __destruct()
@@ -69,7 +89,7 @@ final class PushIterable implements IteratorAggregate
         }
 
         $this->queue->enqueue($value);
-        $this->wakeWaiter(true);
+        $this->wakeWaiter();
     }
 
     /** Mark normal completion. Buffered values are yielded before iteration ends. */
@@ -94,7 +114,8 @@ final class PushIterable implements IteratorAggregate
     /**
      * End iteration, discard buffered values, and release the source.
      *
-     * This is idempotent. Use it when deterministic cleanup is needed while this object is retained.
+     * This is idempotent. Cleanup runs synchronously before this method returns. Adapters that need deferred
+     * cleanup should schedule it themselves inside the `$onDispose` callback.
      */
     public function dispose(): void
     {
@@ -111,7 +132,7 @@ final class PushIterable implements IteratorAggregate
         }
 
         $this->invokeCleanup();
-        $this->wakeWaiter(false);
+        $this->wakeWaiter();
     }
 
     /** @return Traversable<int, TValue> */
@@ -126,36 +147,67 @@ final class PushIterable implements IteratorAggregate
         return $this->iterate();
     }
 
+    /**
+     * Block until a value is buffered or the iterable has ended.
+     *
+     * Returns `true` when a value is buffered and `false` once finished. When the buffer is empty and a failure is
+     * pending, that failure is thrown once; afterwards the iterable reports finished.
+     */
+    public function waitForNext(): bool
+    {
+        while (true) {
+            if (! $this->queue->isEmpty()) {
+                return true;
+            }
+
+            if ($this->terminal) {
+                if ($this->failure instanceof Throwable) {
+                    $failure       = $this->failure;
+                    $this->failure = null;
+
+                    throw $failure;
+                }
+
+                return false;
+            }
+
+            $this->waiter ??= new Deferred();
+            await($this->waiter->promise());
+        }
+    }
+
+    /**
+     * Dequeue the next buffered value. Call `waitForNext()` first.
+     *
+     * @return TValue
+     *
+     * @throws LogicException When no value is buffered.
+     */
+    public function take(): mixed
+    {
+        if ($this->queue->isEmpty()) {
+            throw new LogicException('No value is buffered, call waitForNext() first.');
+        }
+
+        return $this->queue->dequeue();
+    }
+
+    /**
+     * True once the iterable has terminated and no values are buffered. A pending failure is still thrown by
+     * `waitForNext()`.
+     */
+    public function isFinished(): bool
+    {
+        return $this->terminal && $this->queue->isEmpty();
+    }
+
     /** @return Generator<int, TValue, mixed, void> */
     private function iterate(): Generator
     {
         $key = 0;
 
-        while (true) {
-            if (! $this->queue->isEmpty()) {
-                yield $key++ => $this->queue->dequeue();
-
-                continue;
-            }
-
-            if ($this->terminal) {
-                if ($this->failure instanceof Throwable) {
-                    throw $this->failure;
-                }
-
-                return;
-            }
-
-            $waiter       = new Deferred();
-            $this->waiter = $waiter;
-
-            try {
-                await($waiter->promise());
-            } finally {
-                if ($this->waiter === $waiter) {
-                    $this->waiter = null;
-                }
-            }
+        while ($this->waitForNext()) {
+            yield $key++ => $this->take();
         }
     }
 
@@ -168,7 +220,7 @@ final class PushIterable implements IteratorAggregate
         $this->terminal = true;
 
         $this->invokeCleanup();
-        $this->wakeWaiter(false);
+        $this->wakeWaiter();
     }
 
     private function invokeCleanup(): void
@@ -183,14 +235,15 @@ final class PushIterable implements IteratorAggregate
 
         try {
             $onDispose?->__invoke();
-        } catch (Throwable) {
+        } catch (Throwable $cleanupFailure) {
+            $this->onDisposeError?->__invoke($cleanupFailure);
         }
     }
 
-    private function wakeWaiter(bool $hasValue): void
+    private function wakeWaiter(): void
     {
         $waiter       = $this->waiter;
         $this->waiter = null;
-        $waiter?->resolve($hasValue);
+        $waiter?->resolve(null);
     }
 }
