@@ -16,6 +16,7 @@ Please see [`CONTRIBUTING.md`](CONTRIBUTING.md) for details.
 
 Copyright 2026 [Cees-Jan Kiewiet](http://wyrihaximus.net/)
 
+<!-- vale proselint.CurlyQuotes = NO -->
 <!-- vale write-good = NO -->
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -37,3 +38,4 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 <!-- vale neighbor.AllCapsProse = yes -->
 <!-- vale write-good = yes -->
+<!-- vale proselint.CurlyQuotes = yes -->
