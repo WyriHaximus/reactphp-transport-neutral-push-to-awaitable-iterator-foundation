@@ -5,8 +5,15 @@ A small PHP library for turning push-based asynchronous sources into an `await`-
 ## Install
 
 ```sh
-composer require wyrihaximus/php-transport-neutral-push-to-awaitable-iterator-foundation
+composer require wyrihaximus/react-transport-neutral-push-to-awaitable-iterator-foundation
 ```
+
+## Usage
+
+- `getIterator()` returns a one-shot generator for `foreach`. A second call throws `LogicException`.
+- The pull API (`waitForNext()`, `take()`, `isFinished()`) lets adapters back an `Iterator` directly. `waitForNext()` blocks until a value reaches the buffer (`true`) or the iterable has ended (`false`). When the buffer is empty and `fail()` has run, `waitForNext()` throws the exception passed to `fail()` once.
+- `dispose()`, `complete()`, and `fail()` run cleanup synchronously before returning. Adapters that need deferred cleanup should schedule it inside the cleanup callback.
+- By default, `dispose()` and `__destruct()` discard cleanup exceptions and never throw. Use `withCleanupErrorHandler()` to receive them instead; exceptions thrown by that handler propagate to the caller.
 
 ## Contributing
 

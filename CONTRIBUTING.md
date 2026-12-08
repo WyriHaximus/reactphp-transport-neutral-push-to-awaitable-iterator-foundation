@@ -4,7 +4,7 @@ Pull requests are highly appreciated. Here's a quick guide.
 
 Fork, then clone the repo:
 
-    git clone git@github.com:your-username/reactphp-transport-neutral-push-to-awaitable-iterator-foundation.git
+    git clone git@github.com:your-username/react-transport-neutral-push-to-awaitable-iterator-foundation.git
 
 Install dependencies:
 
